@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <title>Manhunt Hub</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#games"><span class="brand-mark">M</span><span>Manhunt Hub</span></a>
+    <nav aria-label="Main navigation">
+      <a href="#games" data-page="games">Games</a>
+      <a href="#players" data-page="players">Players</a>
+      <a href="#manhunt" data-page="manhunt">Manhunt</a>
+      <a href="#leaderboard" data-page="leaderboard">Leaderboard</a>
+    </nav>
+    <span class="live-indicator"><i></i> Live sync</span>
+  </header>
+
+  <main>
+    <section id="games-page" class="page">
+      <div class="hero">
+        <div>
+          <p class="eyebrow">GAME CENTER</p>
+          <h1>Games</h1>
+          <p class="muted">Your games, live match status, and recent results.</p>
+        </div>
+        <a class="button primary" href="#manhunt">Open Manhunt <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="dashboard-grid">
+        <article class="panel current-panel">
+          <div class="panel-heading"><div><p class="eyebrow">LIVE MATCH</p><h2>Current game</h2></div><span id="phase-pill" class="pill">No game</span></div>
+          <div id="current-game" class="empty-state">No game has been created yet. Open Manhunt to set one up.</div>
+        </article>
+        <article class="panel">
+          <p class="eyebrow">PLAYER ROSTER</p><h2 id="player-count">0 players</h2>
+          <p class="muted">Players saved on this server.</p>
+          <a class="text-link" href="#players">Manage players →</a>
+        </article>
+      </div>
+      <article class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">HISTORY</p><h2>Recent games</h2></div></div>
+        <div id="history" class="history-list"><p class="muted">No completed games yet.</p></div>
+      </article>
+    </section>
+
+    <section id="players-page" class="page hidden">
+      <div class="hero"><div><p class="eyebrow">ROSTER</p><h1>Players</h1><p class="muted">Manage the names available for every game.</p></div></div>
+      <article class="panel">
+        <h2>Add a player</h2>
+        <form id="add-player-form" class="add-form">
+          <label class="sr-only" for="player-name">Player name</label>
+          <input id="player-name" maxlength="24" placeholder="Enter player name" autocomplete="off" required>
+          <button class="button primary" type="submit">Add player</button>
+        </form>
+        <p id="player-message" class="form-message" role="status"></p>
+      </article>
+      <article class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">SAVED ON SERVER</p><h2>Player list</h2></div><span id="roster-total" class="pill">0</span></div>
+        <div id="player-list" class="player-list"><p class="muted">No players yet.</p></div>
+      </article>
+    </section>
+
+    <section id="manhunt-page" class="page hidden">
+      <div class="hero"><div><p class="eyebrow">GAME MODE</p><h1>Manhunt</h1><p class="muted">One hunter. Everyone else runs. Last until time runs out.</p></div></div>
+      <article class="panel setup-panel">
+        <div class="panel-heading"><div><p class="eyebrow">NEW MATCH</p><h2>Game setup</h2></div><span class="pill">60 sec hide · 20 min play</span></div>
+        <div class="setup-row">
+          <label for="hunter-select">Choose the first hunter</label>
+          <select id="hunter-select"><option value="">Add players first</option></select>
+          <button id="create-game" class="button primary">Create game</button>
+        </div>
+        <p class="muted small">Creating a game assigns everyone else as a runner. It does not start the timer.</p>
+      </article>
+
+      <article class="panel match-panel">
+        <div class="panel-heading"><div><p class="eyebrow">SERVER-SYNCHRONIZED</p><h2>Current match</h2></div><span id="match-phase" class="pill">No game</span></div>
+        <div id="match-content" class="empty-state">Create a game to see the teams and controls.</div>
+      </article>
+      <div class="match-columns">
+        <article class="panel"><p class="eyebrow">HUNTERS</p><h2>Hunter team</h2><div id="hunters-list" class="team-list"><p class="muted">—</p></div></article>
+        <article class="panel"><p class="eyebrow">RUNNERS</p><h2>Runner team</h2><div id="runners-list" class="team-list"><p class="muted">—</p></div></article>
+      </div>
+      <article class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">TAG TRACKER</p><h2>Record a tag</h2></div></div>
+        <div class="tag-row"><label class="sr-only" for="tag-select">Runner tagged</label><select id="tag-select"><option value="">No runners available</option></select><label class="sr-only" for="tagger-select">Hunter who tagged them</label><select id="tagger-select"><option value="">Choose hunter</option></select><button id="tag-player" class="button danger">Mark as tagged</button></div>
+        <p class="muted small">Only available during the 20-minute game. Tagged runners immediately join the hunter team.</p>
+      </article>
+      <div id="next-game-wrap" class="panel hidden"><div class="panel-heading"><div><p class="eyebrow">MATCH COMPLETE</p><h2>Ready for another round?</h2></div></div><p class="muted">The next match will automatically choose a hunter, avoiding the previous starting hunter when possible.</p><button id="next-game" class="button primary">Create next game & pick hunter</button></div>
+    </section>
+
+    <section id="leaderboard-page" class="page hidden">
+      <div class="hero"><div><p class="eyebrow">PLAYER STATS</p><h1>Leaderboard</h1><p class="muted">All-time stats from games completed on this server.</p></div></div>
+      <div class="leaderboard-grid">
+        <article class="panel">
+          <div class="panel-heading"><div><p class="eyebrow">TOP TAGGERS</p><h2>Most tags</h2></div><span class="pill">All time</span></div>
+          <div id="most-tags-list" class="leader-list"><p class="muted">No stats yet.</p></div>
+        </article>
+        <article class="panel">
+          <div class="panel-heading"><div><p class="eyebrow">TOP WINNERS</p><h2>Most wins</h2></div><span class="pill">All time</span></div>
+          <div id="most-wins-list" class="leader-list"><p class="muted">No stats yet.</p></div>
+        </article>
+      </div>
+      <article class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">MATCH ARCHIVE</p><h2>Recent game summary</h2></div><span class="pill">Latest 10</span></div>
+        <div id="recent-summary" class="history-list"><p class="muted">No completed games yet.</p></div>
+      </article>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <footer>Manhunt Hub <span>·</span> Shared game state</footer>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -114,12 +114,38 @@ function publicState() {
   if (game?.phase === "playing") {
     timers.gameSeconds = Math.max(0, Math.ceil((game.gameEndsAt - now()) / 1000));
   }
-  const history = db.prepare("SELECT id, state FROM games ORDER BY id DESC LIMIT 10").all()
-    .map(row => ({ id: row.id, ...JSON.parse(row.state) }))
-    .filter(g => g.phase === "finished")
-    .map(g => ({ id: g.id, winner: g.winner, finishedAt: g.finishedAt, hunters: g.hunters.map(id => playerMap[id] || "Removed player"), runners: g.runners.map(id => playerMap[id] || "Removed player") }));
+  const allGames = db.prepare("SELECT id, state FROM games ORDER BY id DESC").all()
+    .map(row => ({ id: row.id, ...JSON.parse(row.state) }));
+  const finishedGames = allGames.filter(g => g.phase === "finished");
+  const stats = Object.fromEntries(players.map(p => [p.id, { playerId: p.id, name: p.name, tags: 0, wins: 0 }]));
 
-  return { players, playerMap, game, timers, history };
+  for (const g of finishedGames) {
+    for (const tag of (g.tags || [])) {
+      if (tag.taggedById && stats[tag.taggedById]) stats[tag.taggedById].tags += 1;
+    }
+    const winners = g.winner === "hunters" ? g.hunters : g.runners;
+    for (const id of (winners || [])) {
+      if (stats[id]) stats[id].wins += 1;
+    }
+  }
+
+  const leaderboard = Object.values(stats);
+  const mostTags = [...leaderboard].sort((a, b) => b.tags - a.tags || a.name.localeCompare(b.name));
+  const mostWins = [...leaderboard].sort((a, b) => b.wins - a.wins || a.name.localeCompare(b.name));
+  const history = finishedGames.slice(0, 10).map(g => ({
+    id: g.id,
+    winner: g.winner,
+    finishedAt: g.finishedAt,
+    hunters: g.hunters.map(id => playerMap[id] || "Removed player"),
+    runners: g.runners.map(id => playerMap[id] || "Removed player"),
+    tags: (g.tags || []).map(tag => ({
+      tagged: playerMap[tag.playerId] || "Removed player",
+      taggedBy: tag.taggedById ? (playerMap[tag.taggedById] || "Removed player") : "Not recorded",
+      taggedAt: tag.taggedAt
+    }))
+  }));
+
+  return { players, playerMap, game, timers, history, leaderboard: { mostTags, mostWins } };
 }
 
 app.get("/api/state", (req, res) => res.json(publicState()));
@@ -175,10 +201,12 @@ app.post("/api/games/tag", (req, res) => {
     return res.status(409).json({ error: "Tags can only be recorded during the 20-minute game." });
   }
   const playerId = Number(req.body?.playerId);
+  const taggedById = Number(req.body?.taggedById);
   if (!state.runners.includes(playerId)) return res.status(400).json({ error: "That player is not currently a runner." });
+  if (!state.hunters.includes(taggedById)) return res.status(400).json({ error: "Choose a current hunter who made the tag." });
   state.runners = state.runners.filter(id => id !== playerId);
   state.hunters.push(playerId);
-  state.tags.push({ playerId, taggedAt: now() });
+  state.tags.push({ playerId, taggedById, taggedAt: now() });
   settleGame(state);
   saveGame(row.id, state);
   res.json({ id: row.id, ...state });
