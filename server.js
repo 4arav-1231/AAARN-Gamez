@@ -144,11 +144,12 @@ function publicState() {
   const players = getPlayers();
   const playerMap = Object.fromEntries(players.map(p => [p.id, p.name]));
   let timers = { hidingSeconds: 0, gameSeconds: 0 };
+  const clockNow = game?.paused ? game.pausedAt : now();
   if (game?.phase === "hiding") {
-    timers.hidingSeconds = Math.max(0, Math.ceil((game.hideEndsAt - now()) / 1000));
+    timers.hidingSeconds = Math.max(0, Math.ceil((game.hideEndsAt - clockNow) / 1000));
   }
   if (game?.phase === "playing") {
-    timers.gameSeconds = Math.max(0, Math.ceil((game.gameEndsAt - now()) / 1000));
+    timers.gameSeconds = Math.max(0, Math.ceil((game.gameEndsAt - clockNow) / 1000));
   }
   const allGames = db.prepare("SELECT id, state FROM games ORDER BY id DESC").all()
     .map(row => ({ id: row.id, ...JSON.parse(row.state) }));
@@ -227,7 +228,14 @@ app.post("/api/lock/release", (req, res) => {
   const session = getSession(req);
   if (!session) return res.status(401).json({ error: "Log in first." });
   if (editorLease?.token === session.token) editorLease = null;
-  sessions.delete(session.token);
+  res.json({ ok: true });
+});
+app.post("/api/logout", (req, res) => {
+  const session = getSession(req);
+  if (session) {
+    if (editorLease?.token === session.token) editorLease = null;
+    sessions.delete(session.token);
+  }
   res.json({ ok: true });
 });
 app.get("/api/state", (req, res) => {
