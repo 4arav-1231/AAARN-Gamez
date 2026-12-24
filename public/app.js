@@ -143,7 +143,9 @@ async function loadLoginChoices() {
 async function refresh() {
   try {
     latest = await api("/api/state");
+    currentSession = latest.session;
     render();
+    updateControlBar();
   } catch (error) { toast(error.message); }
 }
 $("#add-player-form").addEventListener("submit", async event => {
