@@ -57,7 +57,7 @@ const sessions = new Map();
 let editorLease = null;
 const LEASE_MS = 15000;
 function getSession(req) {
-  const token = String(req.headers.authorization || "").replace(/^Bearer\\s+/i, "");
+  const token = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   const session = sessions.get(token);
   if (!session) return null;
   return { token, ...session };
