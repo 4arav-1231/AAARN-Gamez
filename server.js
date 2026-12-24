@@ -82,6 +82,7 @@ function settleGame(state) {
   if (!state) return state;
   const time = now();
 
+  if (state.paused) return state;
   if (state.phase === "hiding" && time >= state.hideEndsAt) {
     state.phase = "playing";
     state.gameStartedAt = state.hideEndsAt;
@@ -127,7 +128,9 @@ function createGame(hunterId) {
     gameStartedAt: null,
     gameEndsAt: null,
     winner: null,
-    finishedAt: null
+    finishedAt: null,
+    paused: false,
+    pausedAt: null
   };
   const timestamp = now();
   const result = db.prepare("INSERT INTO games (state, created_at, updated_at) VALUES (?, ?, ?)")
@@ -187,9 +190,22 @@ app.post("/api/login", (req, res) => {
   if (!player) return res.status(400).json({ error: "Choose a player from the roster." });
   const token = require("crypto").randomBytes(32).toString("hex");
   sessions.set(token, { playerId, createdAt: now() });
-  if (!editorStatus()) editorLease = { token, playerId, expiresAt: now() + LEASE_MS };
   res.json({ token, player });
 });
+app.post("/api/register", (req, res) => {
+  const name = String(req.body?.name || "").trim().replace(/\s+/g, " ");
+  if (!name || name.length > 24) return res.status(400).json({ error: "Enter a name between 1 and 24 characters." });
+  try {
+    const result = db.prepare("INSERT INTO players (name, created_at) VALUES (?, ?)").run(name, now());
+    const player = { id: Number(result.lastInsertRowid), name };
+    const token = require("crypto").randomBytes(32).toString("hex");
+    sessions.set(token, { playerId: player.id, createdAt: now() });
+    res.status(201).json({ token, player });
+  } catch {
+    res.status(409).json({ error: "That player name already exists. Try logging in with it instead." });
+  }
+});
+
 app.get("/api/session", (req, res) => {
   const session = getSession(req);
   if (!session) return res.status(401).json({ error: "Please log in again." });
@@ -267,7 +283,8 @@ app.post("/api/games/start", (req, res) => {
 });
 
 app.post("/api/games/tag", (req, res) => {
-  if (!requireEditor(req, res)) return;
+  const session = getSession(req);
+  if (!session) return res.status(401).json({ error: "Log in first to record a tag." });
   const row = getCurrentGameRow();
   if (!row) return res.status(404).json({ error: "No current game." });
   const state = settleGame(parseGame(row));
@@ -276,8 +293,7 @@ app.post("/api/games/tag", (req, res) => {
     return res.status(409).json({ error: "Tags can only be recorded during the 20-minute game." });
   }
   const playerId = Number(req.body?.playerId);
-  const session = getSession(req);
-  const taggedById = session?.playerId;
+  const taggedById = session.playerId;
   if (!state.runners.includes(playerId)) return res.status(400).json({ error: "That player is not currently a runner." });
   if (!taggedById || !state.hunters.includes(taggedById)) return res.status(403).json({ error: "You must be logged in as a current hunter to record a tag." });
   state.runners = state.runners.filter(id => id !== playerId);
@@ -285,6 +301,39 @@ app.post("/api/games/tag", (req, res) => {
   state.tags.push({ playerId, taggedById, taggedAt: now() });
   settleGame(state);
   saveGame(row.id, state);
+  res.json({ id: row.id, ...state });
+});
+
+app.post("/api/games/control", (req, res) => {
+  if (!requireEditor(req, res)) return;
+  const row = getCurrentGameRow();
+  if (!row) return res.status(404).json({ error: "No current game." });
+  const state = parseGame(row);
+  const action = String(req.body?.action || "");
+  const amount = Math.max(0, Math.min(30, Number(req.body?.minutes) || 1)) * 60 * 1000;
+  if (action === "pause") {
+    if (!["hiding", "playing"].includes(state.phase)) return res.status(409).json({ error: "There is no running timer to pause." });
+    if (!state.paused) { state.paused = true; state.pausedAt = now(); }
+  } else if (action === "resume") {
+    if (!state.paused) return res.status(409).json({ error: "The timer is not paused." });
+    const shift = now() - state.pausedAt;
+    if (state.phase === "hiding") state.hideEndsAt += shift;
+    if (state.phase === "playing") state.gameEndsAt += shift;
+    state.paused = false; state.pausedAt = null;
+  } else if (action === "addTime" || action === "removeTime") {
+    if (!["hiding", "playing"].includes(state.phase)) return res.status(409).json({ error: "Time can only be adjusted during a countdown or game." });
+    const key = state.phase === "hiding" ? "hideEndsAt" : "gameEndsAt";
+    state[key] += action === "addTime" ? amount : -amount;
+    if (state[key] < now()) state[key] = now();
+  } else if (action === "stop") {
+    state.phase = "finished"; state.winner = null; state.finishedAt = now(); state.paused = false; state.pausedAt = null;
+  } else if (action === "surrender") {
+    const session = getSession(req);
+    const surrendering = state.hunters.includes(session.playerId) ? "hunters" : state.runners.includes(session.playerId) ? "runners" : null;
+    if (!surrendering) return res.status(403).json({ error: "You must be on a team in the current game to surrender." });
+    state.phase = "finished"; state.winner = surrendering === "hunters" ? "runners" : "hunters"; state.finishedAt = now(); state.paused = false; state.pausedAt = null;
+  } else return res.status(400).json({ error: "Unknown game control." });
+  settleGame(state); saveGame(row.id, state);
   res.json({ id: row.id, ...state });
 });
 
