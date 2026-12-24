@@ -52,6 +52,32 @@ const saveGame = (id, state) => {
 };
 const parseGame = row => row ? JSON.parse(row.state) : null;
 
+// Simple shared-site login. This is a convenience identity, not password security.
+const sessions = new Map();
+let editorLease = null;
+const LEASE_MS = 15000;
+function getSession(req) {
+  const token = String(req.headers.authorization || "").replace(/^Bearer\\s+/i, "");
+  const session = sessions.get(token);
+  if (!session) return null;
+  return { token, ...session };
+}
+function editorStatus() {
+  if (editorLease && editorLease.expiresAt <= now()) editorLease = null;
+  return editorLease ? { playerId: editorLease.playerId, playerName: getPlayers().find(p => p.id === editorLease.playerId)?.name || "Player", expiresAt: editorLease.expiresAt } : null;
+}
+function requireEditor(req, res) {
+  const session = getSession(req);
+  if (!session) { res.status(401).json({ error: "Log in with your player name first." }); return false; }
+  const current = editorStatus();
+  if (!current || editorLease.token !== session.token) {
+    res.status(423).json({ error: current ? `${current.playerName} currently has control. Everyone else is in view-only mode.` : "Editing control is available. Click Take control to make changes." });
+    return false;
+  }
+  editorLease.expiresAt = now() + LEASE_MS;
+  return true;
+}
+
 function settleGame(state) {
   if (!state) return state;
   const time = now();
@@ -155,9 +181,47 @@ function publicState() {
   return { players, playerMap, game, timers, history, leaderboard: { mostTags, mostWins } };
 }
 
-app.get("/api/state", (req, res) => res.json(publicState()));
+app.post("/api/login", (req, res) => {
+  const playerId = Number(req.body?.playerId);
+  const player = getPlayers().find(p => p.id === playerId);
+  if (!player) return res.status(400).json({ error: "Choose a player from the roster." });
+  const token = require("crypto").randomBytes(32).toString("hex");
+  sessions.set(token, { playerId, createdAt: now() });
+  if (!editorStatus()) editorLease = { token, playerId, expiresAt: now() + LEASE_MS };
+  res.json({ token, player });
+});
+app.get("/api/session", (req, res) => {
+  const session = getSession(req);
+  if (!session) return res.status(401).json({ error: "Please log in again." });
+  const player = getPlayers().find(p => p.id === session.playerId);
+  if (!player) { sessions.delete(session.token); return res.status(401).json({ error: "That player is no longer on the roster." }); }
+  if (editorLease?.token === session.token) editorLease.expiresAt = now() + LEASE_MS;
+  const editor = editorStatus();
+  res.json({ player, isEditor: !!editor && editorLease.token === session.token, editor });
+});
+app.post("/api/lock/claim", (req, res) => {
+  const session = getSession(req);
+  if (!session) return res.status(401).json({ error: "Log in first." });
+  const current = editorStatus();
+  if (current && editorLease.token !== session.token) return res.status(423).json({ error: `${current.playerName} currently has control.` });
+  editorLease = { token: session.token, playerId: session.playerId, expiresAt: now() + LEASE_MS };
+  res.json({ ok: true });
+});
+app.post("/api/lock/release", (req, res) => {
+  const session = getSession(req);
+  if (!session) return res.status(401).json({ error: "Log in first." });
+  if (editorLease?.token === session.token) editorLease = null;
+  sessions.delete(session.token);
+  res.json({ ok: true });
+});
+app.get("/api/state", (req, res) => {
+  const session = getSession(req);
+  const editor = editorStatus();
+  res.json({ ...publicState(), session: session ? { player: getPlayers().find(p => p.id === session.playerId) || null, isEditor: !!editor && editorLease.token === session.token } : null, editor });
+});
 
 app.post("/api/players", (req, res) => {
+  if (!requireEditor(req, res)) return;
   const name = String(req.body?.name || "").trim().replace(/\s+/g, " ");
   if (!name || name.length > 24) return res.status(400).json({ error: "Enter a name between 1 and 24 characters." });
   try {
@@ -169,6 +233,7 @@ app.post("/api/players", (req, res) => {
 });
 
 app.delete("/api/players/:id", (req, res) => {
+  if (!requireEditor(req, res)) return;
   const id = Number(req.params.id);
   const game = currentGame();
   if (game && ["hiding", "playing"].includes(game.phase) &&
@@ -180,6 +245,7 @@ app.delete("/api/players/:id", (req, res) => {
 });
 
 app.post("/api/games", (req, res) => {
+  if (!requireEditor(req, res)) return;
   try {
     const game = createGame(req.body?.hunterId);
     res.status(201).json(game);
@@ -189,6 +255,7 @@ app.post("/api/games", (req, res) => {
 });
 
 app.post("/api/games/start", (req, res) => {
+  if (!requireEditor(req, res)) return;
   const row = getCurrentGameRow();
   if (!row) return res.status(404).json({ error: "Create a game first." });
   const state = parseGame(row);
@@ -200,6 +267,7 @@ app.post("/api/games/start", (req, res) => {
 });
 
 app.post("/api/games/tag", (req, res) => {
+  if (!requireEditor(req, res)) return;
   const row = getCurrentGameRow();
   if (!row) return res.status(404).json({ error: "No current game." });
   const state = settleGame(parseGame(row));
@@ -208,9 +276,9 @@ app.post("/api/games/tag", (req, res) => {
     return res.status(409).json({ error: "Tags can only be recorded during the 20-minute game." });
   }
   const playerId = Number(req.body?.playerId);
-  const taggedById = Number(req.body?.taggedById);
+  const session = getSession(req);\n  const taggedById = session?.playerId;
   if (!state.runners.includes(playerId)) return res.status(400).json({ error: "That player is not currently a runner." });
-  if (!state.hunters.includes(taggedById)) return res.status(400).json({ error: "Choose a current hunter who made the tag." });
+  if (!taggedById || !state.hunters.includes(taggedById)) return res.status(403).json({ error: "You must be logged in as a current hunter to record a tag." });
   state.runners = state.runners.filter(id => id !== playerId);
   state.hunters.push(playerId);
   state.tags.push({ playerId, taggedById, taggedAt: now() });
@@ -220,6 +288,7 @@ app.post("/api/games/tag", (req, res) => {
 });
 
 app.post("/api/games/next", (req, res) => {
+  if (!requireEditor(req, res)) return;
   const previous = currentGame();
   if (previous && previous.phase !== "finished") {
     return res.status(409).json({ error: "Finish the current game before creating the next one." });
