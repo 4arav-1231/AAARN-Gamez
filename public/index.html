@@ -13,11 +13,26 @@
     <nav aria-label="Main navigation">
       <a href="#games" data-page="games">Games</a>
       <a href="#players" data-page="players">Players</a>
-      <a href="#manhunt" data-page="manhunt">Manhunt</a>
+      <a href="#manhunt" data-page="manhunt">Manhunt</a>\n      <a href="#leaderboard" data-page="leaderboard">Leaderboard</a>
     </nav>
     <span class="live-indicator"><i></i> Live sync</span>
   </header>
 
+  <div id="login-screen" class="login-screen hidden">
+    <section class="login-card panel">
+      <p class="eyebrow">MANHUNT HUB</p><h1>Who's playing?</h1>
+      <p class="muted">Choose your name to join the shared game.</p>
+      <select id="login-player"><option value="">Loading players...</option></select>
+      <button id="login-button" class="button primary">Log in</button>
+      <p id="login-message" class="form-message"></p>
+    </section>
+  </div>
+  <div class="control-bar">
+    <span id="identity-status">Not logged in</span>
+    <span id="editor-status">View only</span>
+    <button id="claim-control" class="button primary">Take control</button>
+    <button id="logout-button" class="button">Log out</button>
+  </div>
   <main>
     <section id="games-page" class="page">
       <div class="hero">
