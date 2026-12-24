@@ -276,7 +276,8 @@ app.post("/api/games/tag", (req, res) => {
     return res.status(409).json({ error: "Tags can only be recorded during the 20-minute game." });
   }
   const playerId = Number(req.body?.playerId);
-  const session = getSession(req);\n  const taggedById = session?.playerId;
+  const session = getSession(req);
+  const taggedById = session?.playerId;
   if (!state.runners.includes(playerId)) return res.status(400).json({ error: "That player is not currently a runner." });
   if (!taggedById || !state.hunters.includes(taggedById)) return res.status(403).json({ error: "You must be logged in as a current hunter to record a tag." });
   state.runners = state.runners.filter(id => id !== playerId);
