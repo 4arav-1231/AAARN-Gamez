@@ -1,224 +1,35 @@
-const $ = selector => document.querySelector(selector);
-let latest = null;
-let toastTimer;
-let authToken = localStorage.getItem("manhuntHubToken") || "";
-let currentSession = null;
-let sessionReady = false;
-
-async function api(url, options = {}) {
-  const response = await fetch(url, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}), ...(options.headers || {}) }
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "Something went wrong.");
-  return data;
-}
-function toast(message) {
-  const node = $("#toast");
-  node.textContent = message;
-  node.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => node.classList.remove("show"), 2600);
-}
-function fmt(seconds) {
-  const s = Math.max(0, Number(seconds) || 0);
-  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-}
-function nameOf(id) { return latest?.playerMap?.[id] || "Removed player"; }
-function phaseName(phase) {
-  return ({ setup: "Setup", hiding: "Hide countdown", playing: "Game in progress", finished: "Finished" })[phase] || "No game";
-}
-function renderNavigation() {
-  const page = location.hash.replace("#", "") || "games";
-  const valid = ["games", "players", "manhunt", "leaderboard"].includes(page) ? page : "games";
-  document.querySelectorAll(".page").forEach(el => el.classList.toggle("hidden", el.id !== `${valid}-page`));
-  document.querySelectorAll("nav a").forEach(el => el.classList.toggle("active", el.dataset.page === valid));
-}
-window.addEventListener("hashchange", renderNavigation);
-
-function renderPlayers() {
-  const players = latest.players;
-  $("#player-count").textContent = `${players.length} player${players.length === 1 ? "" : "s"}`;
-  $("#roster-total").textContent = players.length;
-  $("#player-list").innerHTML = players.length ? players.map(p => `
-    <div class="person-row"><span class="person-name">${escapeHtml(p.name)}</span>
-    ${canEdit() ? `<button class="remove-player" data-remove="${p.id}" aria-label="Remove ${escapeHtml(p.name)}">×</button>` : ""}</div>`).join("") : '<p class="muted">No players yet. Add your first player above.</p>';
-
-  const select = $("#hunter-select");
-  const previous = select.value;
-  select.innerHTML = players.length ? players.map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("") : '<option value="">Add players first</option>';
-  if (players.some(p => String(p.id) === previous)) select.value = previous;
-  select.disabled = players.length < 2;
-  $("#create-game").disabled = players.length < 2 || !canEdit();
-  $("#add-player-form").querySelector("button").disabled = !canEdit();
-}
-function renderTeam(ids, hunter) {
-  if (!ids.length) return '<p class="muted">No players</p>';
-  return ids.map(id => `<div class="person-row"><span class="person-name">${escapeHtml(nameOf(id))}</span><span class="role-tag ${hunter ? "hunter" : ""}">${hunter ? "Hunter" : "Runner"}</span></div>`).join("");
-}
-function renderDashboard() {
-  const game = latest.game;
-  $("#phase-pill").textContent = phaseName(game?.phase);
-  if (!game) {
-    $("#current-game").innerHTML = '<div class="empty-state">No game has been created yet. Open Manhunt to set one up.</div>';
-  } else {
-    const timer = game.phase === "hiding" ? fmt(latest.timers.hidingSeconds) :
-      game.phase === "playing" ? fmt(latest.timers.gameSeconds) : game.phase === "finished" ? "Finished" : "Not started";
-    $("#current-game").innerHTML = `<div class="stats-grid">
-      <div class="stat"><span>STATUS</span><strong>${phaseName(game.phase)}</strong></div>
-      <div class="stat"><span>${game.phase === "hiding" ? "HIDE TIMER" : "GAME TIMER"}</span><strong>${timer}</strong></div>
-      <div class="stat"><span>HUNTERS</span><strong>${game.hunters.length}</strong></div>
-      <div class="stat"><span>RUNNERS</span><strong>${game.runners.length}</strong></div>
-    </div>`;
-  }
-  $("#history").innerHTML = latest.history.length ? latest.history.map(g => `
-    <div class="history-row"><div><strong>Game #${g.id}</strong><br><small>${new Date(g.finishedAt).toLocaleString()}</small></div>
-    <span class="winner ${g.winner}">${g.winner === "runners" ? "Runners won" : "Hunters won"}</span></div>`).join("") : '<p class="muted">No completed games yet.</p>';
-}
-function renderManhunt() {
-  const game = latest.game;
-  $("#match-phase").textContent = phaseName(game?.phase);
-  $("#hunters-list").innerHTML = game ? renderTeam(game.hunters, true) : '<p class="muted">—</p>';
-  $("#runners-list").innerHTML = game ? renderTeam(game.runners, false) : '<p class="muted">—</p>';
-  const tagSelect = $("#tag-select");
-  tagSelect.innerHTML = game?.runners.length ? game.runners.map(id => `<option value="${id}">${escapeHtml(nameOf(id))}</option>`).join("") : '<option value="">No runners available</option>';
-  const canTag = game?.phase === "playing" && game.runners.length > 0 && canEdit() && game.hunters.includes(currentSession?.player?.id);
-  tagSelect.disabled = !canTag;
-  $("#tag-player").disabled = !canTag;
-
-  const startButton = game?.phase === "setup" && canEdit() ? '<button class="button primary" id="start-game">Start 60-second countdown</button>' : "";
-  let timerMarkup = "";
-  if (game) {
-    const hide = game.phase === "hiding" ? latest.timers.hidingSeconds : 0;
-    const play = game.phase === "playing" ? latest.timers.gameSeconds : 0;
-    timerMarkup = `<div class="timer-grid">
-      <div class="timer-card ${game.phase === "hiding" ? "active" : game.phase !== "setup" ? "done" : ""}"><span>HIDE & SEEK HEAD START</span><div class="timer-value">${game.phase === "setup" ? "01:00" : fmt(hide)}</div></div>
-      <div class="timer-card ${game.phase === "playing" ? "active" : game.phase === "finished" ? "done" : ""}"><span>GAME TIME REMAINING</span><div class="timer-value">${game.phase === "setup" || game.phase === "hiding" ? "20:00" : fmt(play)}</div></div>
-    </div>`;
-  }
-  let result = "";
-  if (game?.phase === "finished") {
-    result = `<div class="stat"><span>WINNER</span><strong class="winner ${game.winner}">${game.winner === "runners" ? "Runners win!" : "Hunters win!"}</strong></div>`;
-  }
-  $("#match-content").innerHTML = game ? `${timerMarkup}<div class="stats-grid">
-    <div class="stat"><span>HUNTERS</span><strong>${game.hunters.length}</strong></div>
-    <div class="stat"><span>RUNNERS LEFT</span><strong>${game.runners.length}</strong></div>
-  </div>${result}<div class="match-actions">${startButton}</div>` : '<div class="empty-state">Create a game to see the teams and controls.</div>';
-  $("#next-game-wrap").classList.toggle("hidden", game?.phase !== "finished");
-  $("#next-game").disabled = !canEdit();
-}
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
-}
-function render() {
-  if (!latest) return;
-  renderPlayers();
-  renderDashboard();
-  renderManhunt();
-}
-function canEdit() { return !!currentSession?.isEditor; }
-function updateControlBar() {
-  const loggedIn = !!currentSession?.player;
-  $("#login-screen").classList.toggle("hidden", loggedIn);
-  $("#identity-status").textContent = loggedIn ? `Logged in as ${currentSession.player.name}` : "Not logged in";
-  const editor = latest?.editor;
-  $("#editor-status").textContent = canEdit() ? "You have editing control" : editor ? `${editor.playerName} is editing · View only` : "Editing control is available";
-  $("#claim-control").classList.toggle("hidden", !loggedIn || canEdit());
-  $("#claim-control").disabled = !!editor;
-  $("#logout-button").classList.toggle("hidden", !loggedIn);
-  document.querySelectorAll("#add-player-form input, #hunter-select, #create-game, #tag-select, #tag-player, #next-game").forEach(el => {
-    if (el.id === "tag-select" || el.id === "tag-player") return;
-    if (!canEdit()) el.disabled = true;
-  });
-}
-async function loadLoginChoices() {
-  try {
-    const state = await api("/api/state");
-    const select = $("#login-player");
-    select.innerHTML = state.players.length ? state.players.map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("") : '<option value="">No players yet — ask the editor to add players</option>';
-    $("#login-button").disabled = !state.players.length;
-  } catch (error) { $("#login-message").textContent = error.message; }
-}
-async function refresh() {
-  try {
-    latest = await api("/api/state");
-    currentSession = latest.session;
-    render();
-    updateControlBar();
-  } catch (error) { toast(error.message); }
-}
-$("#add-player-form").addEventListener("submit", async event => {
-  if (!canEdit()) return toast("Only the current editor can make changes.");
-  event.preventDefault();
-  const input = $("#player-name");
-  try {
-    await api("/api/players", { method: "POST", body: JSON.stringify({ name: input.value }) });
-    input.value = "";
-    $("#player-message").textContent = "Player added.";
-    await refresh();
-  } catch (error) { $("#player-message").textContent = error.message; }
-});
-$("#player-list").addEventListener("click", async event => {
-  if (!canEdit()) return toast("Only the current editor can make changes.");
-  const button = event.target.closest("[data-remove]");
-  if (!button) return;
-  if (!confirm("Remove this player?")) return;
-  try { await api(`/api/players/${button.dataset.remove}`, { method: "DELETE" }); await refresh(); toast("Player removed."); }
-  catch (error) { toast(error.message); }
-});
-$("#create-game").addEventListener("click", async () => {
-  if (!canEdit()) return toast("Only the current editor can make changes.");
-  try {
-    await api("/api/games", { method: "POST", body: JSON.stringify({ hunterId: $("#hunter-select").value }) });
-    await refresh(); toast("Game created. Ready when you are.");
-  } catch (error) { toast(error.message); }
-});
-$("#match-content").addEventListener("click", async event => {
-  if (event.target.id !== "start-game") return;
-  if (!canEdit()) return toast("Only the current editor can make changes.");
-  try { await api("/api/games/start", { method: "POST", body: "{}" }); await refresh(); toast("60-second hiding countdown started."); }
-  catch (error) { toast(error.message); }
-});
-$("#tag-player").addEventListener("click", async () => {
-  if (!canEdit()) return toast("Only the current editor can make changes.");
-  if (!latest?.game?.hunters?.includes(currentSession?.player?.id)) return toast("You must be logged in as a current hunter to record a tag.");
-  try {
-    await api("/api/games/tag", { method: "POST", body: JSON.stringify({ playerId: $("#tag-select").value }) });
-    await refresh(); toast("Tag recorded. Player is now a hunter.");
-  } catch (error) { toast(error.message); }
-});
-$("#next-game").addEventListener("click", async () => {
-  if (!canEdit()) return toast("Only the current editor can make changes.");
-  try { await api("/api/games/next", { method: "POST", body: "{}" }); await refresh(); toast("Next game created with a randomly selected hunter."); }
-  catch (error) { toast(error.message); }
-});
-
-$("#login-button").addEventListener("click", async () => {
-  try {
-    const result = await api("/api/login", { method: "POST", body: JSON.stringify({ playerId: $("#login-player").value }) });
-    authToken = result.token;
-    localStorage.setItem("manhuntHubToken", authToken);
-    await refresh();
-    toast("Logged in as " + result.player.name + ".");
-  } catch (error) { $("#login-message").textContent = error.message; }
-});
-$("#claim-control").addEventListener("click", async () => {
-  try { await api("/api/lock/claim", { method: "POST", body: "{}" }); await refresh(); toast("You now have editing control."); }
-  catch (error) { toast(error.message); }
-});
-$("#logout-button").addEventListener("click", async () => {
-  try { await api("/api/lock/release", { method: "POST", body: "{}" }); } catch {}
-  authToken = ""; currentSession = null; localStorage.removeItem("manhuntHubToken");
-  await refresh(); await loadLoginChoices();
-});
-renderNavigation();
-loadLoginChoices();
-refresh();
-setInterval(async () => {
-  if (authToken) {
-    try { await api("/api/session"); }
-    catch { authToken = ""; currentSession = null; localStorage.removeItem("manhuntHubToken"); await loadLoginChoices(); }
-  }
-  await refresh();
-}, 5000);
+const $ = s => document.querySelector(s);
+let latest=null, authToken=localStorage.getItem("manhuntHubToken")||"", currentSession=null, toastTimer;
+async function api(url,options={}){const r=await fetch(url,{...options,headers:{"Content-Type":"application/json",...(authToken?{Authorization:"Bearer "+authToken}:{}),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Request failed.");return d}
+function toast(m){const n=$("#toast");n.textContent=m;n.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>n.classList.remove("show"),2600)}
+function fmt(s){s=Math.max(0,Number(s)||0);return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")}
+function esc(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function nameOf(id){return latest?.playerMap?.[id]||"Removed player"}
+function canEdit(){return !!currentSession?.isEditor}
+function phaseName(p){return({setup:"Setup",hiding:"Hiding countdown",playing:"Game in progress",finished:"Finished"})[p]||"No game"}
+function page(){const p=location.hash==="#editor"?"editor":"view";if(location.hash!=="#"+p)history.replaceState(null,"","#"+p);document.querySelectorAll(".page").forEach(x=>x.classList.toggle("hidden",x.id!==p+"-page"));document.querySelectorAll("nav a").forEach(x=>x.classList.toggle("active",x.dataset.page===p));if(p==="editor"&&currentSession&&!canEdit()&&!latest?.editor)claimEditor(false);if(p!=="editor"&&canEdit())releaseEditor(false)}
+window.addEventListener("hashchange",page);
+async function releaseEditor(show=true){if(!authToken||!canEdit())return;try{await api("/api/lock/release",{method:"POST",body:"{}"});if(show)toast("You left the editor.");}catch{}await refresh()}
+async function claimEditor(show=true){if(!currentSession?.player){toast("Log in first.");return}try{await api("/api/lock/claim",{method:"POST",body:"{}"});await refresh();if(show)toast("You now have the editor.");}catch(e){toast(e.message);await refresh()}}
+function updateIdentity(){const logged=!!currentSession?.player,editor=latest?.editor;$("#login-screen").classList.toggle("hidden",logged);$("#identity-status").textContent=logged?"Logged in as "+currentSession.player.name:"Not logged in";$("#editor-status").textContent=canEdit()?"You have the editor":editor?editor.playerName+" is editing":"Editor available";$("#logout-button").classList.toggle("hidden",!logged);$("#claim-control").classList.toggle("hidden",!logged||canEdit());$("#claim-control").disabled=!!editor;$("#editor-page-status").textContent=canEdit()?"You are editing":editor?editor.playerName+" has control":"Available";$("#editor-gate-message").textContent=canEdit()?"You have exclusive editing access.":editor?editor.playerName+" is currently using the editor. Everyone else can only view.":"The editor is free. You can enter now.";$("#claim-control").classList.toggle("hidden",!logged||canEdit());$("#leave-editor").classList.toggle("hidden",!canEdit());$("#editor-tools").classList.toggle("hidden",!canEdit());$("#editor-gate").classList.toggle("hidden",canEdit())}
+function team(ids,isHunter){return ids?.length?ids.map(id=>'<div class="person-row"><span class="person-name">'+esc(nameOf(id))+'</span><span class="role-tag '+(isHunter?"hunter":"")+'">'+(isHunter?"Hunter":"Runner")+'</span></div>').join(""):'<p class="muted">No players</p>'}
+function render(){if(!latest)return;const g=latest.game, players=latest.players;$("#view-phase").textContent=phaseName(g?.phase);$("#hide-timer").textContent=g?.phase==="setup"?"01:00":g?.phase==="hiding"?fmt(latest.timers.hidingSeconds):"00:00";$("#game-timer").textContent=g?.phase==="setup"||g?.phase==="hiding"?"20:00":g?.phase==="playing"?fmt(latest.timers.gameSeconds):"00:00";$("#pause-status").textContent=g?.paused?"Paused":g?.phase==="hiding"||g?.phase==="playing"?"Running":g?.phase==="finished"?"Finished":"Not running";$("#hunter-count").textContent=g?.hunters?.length||0;$("#runner-count").textContent=g?.runners?.length||0;$("#hunters-list").innerHTML=g?team(g.hunters,true):'<p class="muted">No game yet</p>';$("#runners-list").innerHTML=g?team(g.runners,false):'<p class="muted">No game yet</p>';
+const tag=$("#tag-select");tag.innerHTML=g?.runners?.length?g.runners.map(id=>'<option value="'+id+'">'+esc(nameOf(id))+'</option>').join(""):'<option value="">No runners available</option>';const hunter=!!g&&!!currentSession?.player&&g.hunters.includes(currentSession.player.id);const canTag=g?.phase==="playing"&&g.runners.length>0&&hunter;tag.disabled=!canTag;$("#tag-player").disabled=!canTag;$("#tag-hint").textContent=!currentSession?.player?"Log in as a hunter to record a tag.":!hunter?"Only players currently on the hunter team can record tags.":canTag?"Select the runner who was tagged.":"Tags are available during the 20-minute game.";
+$("#view-player-list").innerHTML=players.length?players.map(p=>'<div class="person-row"><span>'+esc(p.name)+'</span></div>').join(""):'<p class="muted">No players yet.</p>';
+$("#history").innerHTML=latest.history.length?latest.history.map(x=>'<div class="history-row"><div><strong>Game #'+x.id+'</strong><br><small>'+new Date(x.finishedAt).toLocaleString()+'</small></div><span class="winner '+(x.winner||"")+'">'+(x.winner==="runners"?"Runners won":x.winner==="hunters"?"Hunters won":"Stopped")+'</span></div>').join(""):'<p class="muted">No completed games yet.</p>';
+const hs=$("#hunter-select"),prev=hs.value;hs.innerHTML=players.length?players.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join(""):'<option value="">Add players first</option>';if(players.some(p=>String(p.id)===prev))hs.value=prev;hs.disabled=players.length<2;$("#create-game").disabled=players.length<2||!canEdit();$("#start-game").disabled=!canEdit()||g?.phase!=="setup";$("#next-game").disabled=!canEdit()||g?.phase!=="finished";$("#pause-game").disabled=!canEdit()||!["hiding","playing"].includes(g?.phase)||g?.paused;$("#resume-game").disabled=!canEdit()||!g?.paused;$("#stop-game").disabled=!canEdit()||!["hiding","playing"].includes(g?.phase);$("#add-time").disabled=!canEdit()||!["hiding","playing"].includes(g?.phase);$("#remove-time").disabled=!canEdit()||!["hiding","playing"].includes(g?.phase);$("#surrender-game").disabled=!canEdit()||!["hiding","playing"].includes(g?.phase)||!(g.hunters.includes(currentSession?.player?.id)||g.runners.includes(currentSession?.player?.id));$("#add-player-form").querySelector("button").disabled=!canEdit();$("#editor-player-list").innerHTML=players.length?players.map(p=>'<div class="person-row"><span>'+esc(p.name)+'</span>'+(canEdit()?'<button class="remove-player" data-remove="'+p.id+'">×</button>':'')+'</div>').join(""):'<p class="muted">No players yet.</p>';updateIdentity()}
+async function refresh(){try{latest=await api("/api/state");currentSession=latest.session;render()}catch(e){toast(e.message)}}
+async function choices(){try{const st=await api("/api/state");$("#login-player").innerHTML=st.players.length?st.players.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join(""):'<option value="">No existing players</option>';$("#login-button").disabled=!st.players.length}catch(e){$("#login-message").textContent=e.message}}
+$("#login-button").onclick=async()=>{try{const x=await api("/api/login",{method:"POST",body:JSON.stringify({playerId:$("#login-player").value})});authToken=x.token;localStorage.setItem("manhuntHubToken",authToken);await refresh();toast("Logged in as "+x.player.name)}catch(e){$("#login-message").textContent=e.message}};
+$("#register-button").onclick=async()=>{try{const x=await api("/api/register",{method:"POST",body:JSON.stringify({name:$("#new-player-name").value})});authToken=x.token;localStorage.setItem("manhuntHubToken",authToken);$("#new-player-name").value="";await refresh();toast("Player created. Welcome, "+x.player.name+"!")}catch(e){$("#login-message").textContent=e.message}};
+$("#claim-control").onclick=()=>claimEditor();$("#leave-editor").onclick=()=>releaseEditor();$("#logout-button").onclick=async()=>{try{await api("/api/logout",{method:"POST",body:"{}"})}catch{}authToken="";localStorage.removeItem("manhuntHubToken");currentSession=null;await refresh();await choices();location.hash="#view"};
+$("#tag-player").onclick=async()=>{try{await api("/api/games/tag",{method:"POST",body:JSON.stringify({playerId:$("#tag-select").value})});await refresh();toast("Tag recorded. Player joined the hunters.")}catch(e){toast(e.message)}};
+async function control(action){try{await api("/api/games/control",{method:"POST",body:JSON.stringify({action,minutes:1})});await refresh();toast(({pause:"Timer paused",resume:"Timer resumed",stop:"Game stopped",addTime:"One minute added",removeTime:"One minute removed",surrender:"Surrender recorded"})[action])}catch(e){toast(e.message)}}
+$("#pause-game").onclick=()=>control("pause");$("#resume-game").onclick=()=>control("resume");$("#stop-game").onclick=()=>{if(confirm("Stop the current game?"))control("stop")};$("#add-time").onclick=()=>control("addTime");$("#remove-time").onclick=()=>control("removeTime");$("#surrender-game").onclick=()=>{if(confirm("Are you sure your team is surrendering?"))control("surrender")};
+$("#create-game").onclick=async()=>{try{await api("/api/games",{method:"POST",body:JSON.stringify({hunterId:$("#hunter-select").value})});await refresh();toast("Game created.")}catch(e){toast(e.message)}};
+$("#start-game").onclick=async()=>{try{await api("/api/games/start",{method:"POST",body:"{}"});await refresh();toast("60-second hiding countdown started.")}catch(e){toast(e.message)}};
+$("#next-game").onclick=async()=>{try{await api("/api/games/next",{method:"POST",body:"{}"});await refresh();toast("Next game created.")}catch(e){toast(e.message)}};
+$("#add-player-form").onsubmit=async e=>{e.preventDefault();try{await api("/api/players",{method:"POST",body:JSON.stringify({name:$("#player-name").value})});$("#player-name").value="";$("#player-message").textContent="Player added.";await refresh()}catch(x){$("#player-message").textContent=x.message}};
+$("#editor-player-list").onclick=async e=>{const b=e.target.closest("[data-remove]");if(!b)return;if(!confirm("Remove this player?"))return;try{await api("/api/players/"+b.dataset.remove,{method:"DELETE"});await refresh()}catch(x){toast(x.message)}};
+window.addEventListener("beforeunload",()=>{if(canEdit()&&authToken)fetch("/api/lock/release",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+authToken},body:"{}",keepalive:true})});
+page();choices();refresh();setInterval(async()=>{if(authToken){try{await api("/api/session")}catch{authToken="";localStorage.removeItem("manhuntHubToken");currentSession=null;await choices()}}await refresh()},5000);
