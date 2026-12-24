@@ -17,3 +17,18 @@ main{width:min(100% - 36px,1050px);margin:42px auto 70px}.page{display:grid;gap:
 .login-screen{position:fixed;inset:0;z-index:30;background:#07101eeF;display:grid;place-items:center;padding:20px}.login-card{width:min(100%,420px);display:grid;gap:14px}.login-card h1{margin:0;font-size:30px}.login-card select{width:100%;background:#0b1728;border:1px solid #344760;color:white;border-radius:11px;padding:13px;font:inherit}.control-bar{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:10px max(20px,calc((100vw - 1120px)/2));background:#111c2d;border-bottom:1px solid #283950;font-size:12px;color:#b9c9df}.control-bar .button{min-height:34px;padding:8px 12px;font-size:11px}.control-bar #editor-status{color:#8fb1ed}.control-bar .hidden{display:none!important}.leaderboard-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.leader-list{display:grid;gap:8px}.leader-row{display:flex;justify-content:space-between;gap:12px;padding:10px;border:1px solid #ffffff12;border-radius:10px}.leader-value{color:#9dbbff;font-weight:800}@media(max-width:650px){.control-bar{flex-wrap:wrap;justify-content:center;padding:10px}.leaderboard-grid{grid-template-columns:1fr}}
 
 .login-divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:10px;font-weight:800;letter-spacing:1.4px;margin:4px 0}.login-divider:before,.login-divider:after{content:"";height:1px;background:var(--line);flex:1}.login-card input,.login-card select{width:100%;background:#0b1728;border:1px solid #344760;color:white;border-radius:11px;padding:13px;font:inherit;min-height:46px}.control-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.control-grid .button{width:100%}.page{min-height:50vh}#start-game{margin-top:14px}#next-game{margin:14px 0 0 8px}.topbar nav a.active{color:#fff;background:#ffffff10}.editor-locked{opacity:.6}@media(max-width:600px){.control-grid{grid-template-columns:1fr}.timer-grid{grid-template-columns:1fr 1fr}.control-bar{flex-wrap:wrap;justify-content:center;padding:10px}.topbar{height:auto;min-height:60px;padding:10px 14px;gap:10px;flex-wrap:wrap}.topbar nav{order:3;width:100%;justify-content:space-around;height:38px}.topbar nav a{font-size:12px;padding:8px 10px}main{width:min(100% - 24px,600px);margin:25px auto 50px}.panel{padding:17px}.hero{align-items:start;flex-direction:column}.match-columns{grid-template-columns:1fr}}
+
+/* Small-screen login: keep the whole form reachable on watch-sized displays. */
+.login-screen{display:block;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:12px;touch-action:pan-y}
+.login-card{margin:0 auto;max-height:none;min-height:0}
+@media(max-width:300px){
+  .login-screen{padding:8px}
+  .login-card{width:100%;padding:13px;gap:9px;border-radius:13px}
+  .login-card h1{font-size:23px;line-height:1.15}
+  .login-card .eyebrow{font-size:9px;margin-bottom:4px}
+  .login-card .muted{font-size:12px;line-height:1.35}
+  .login-card label{font-size:11px}
+  .login-card input,.login-card select{min-height:38px;padding:8px;font-size:12px}
+  .login-card .button{min-height:38px;padding:8px 10px;font-size:12px;width:100%}
+  .login-divider{font-size:8px;letter-spacing:1px;margin:1px 0}
+}
