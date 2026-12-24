@@ -1,9 +1,10 @@
 const $ = selector => document.querySelector(selector);
 let latest = null;
 let toastTimer;
+const API_BASE = location.hostname.endsWith("github.io") ? "https://manhunt-hub.onrender.com" : "";
 
 async function api(url, options = {}) {
-  const response = await fetch(url, {
+  const response = await fetch(`${API_BASE}${url}`, {
     headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     ...options
   });
