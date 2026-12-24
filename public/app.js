@@ -50,7 +50,8 @@ function renderPlayers() {
   select.innerHTML = players.length ? players.map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("") : '<option value="">Add players first</option>';
   if (players.some(p => String(p.id) === previous)) select.value = previous;
   select.disabled = players.length < 2;
-  $("#create-game").disabled = players.length < 2 || !canEdit();\n  $("#add-player-form").querySelector("button").disabled = !canEdit();
+  $("#create-game").disabled = players.length < 2 || !canEdit();
+  $("#add-player-form").querySelector("button").disabled = !canEdit();
 }
 function renderTeam(ids, hunter) {
   if (!ids.length) return '<p class="muted">No players</p>';
@@ -104,7 +105,8 @@ function renderManhunt() {
     <div class="stat"><span>HUNTERS</span><strong>${game.hunters.length}</strong></div>
     <div class="stat"><span>RUNNERS LEFT</span><strong>${game.runners.length}</strong></div>
   </div>${result}<div class="match-actions">${startButton}</div>` : '<div class="empty-state">Create a game to see the teams and controls.</div>';
-  $("#next-game-wrap").classList.toggle("hidden", game?.phase !== "finished");\n  $("#next-game").disabled = !canEdit();
+  $("#next-game-wrap").classList.toggle("hidden", game?.phase !== "finished");
+  $("#next-game").disabled = !canEdit();
 }
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
@@ -144,7 +146,8 @@ async function refresh() {
     render();
   } catch (error) { toast(error.message); }
 }
-$("#add-player-form").addEventListener("submit", async event => {\n  if (!canEdit()) return toast("Only the current editor can make changes.");
+$("#add-player-form").addEventListener("submit", async event => {
+  if (!canEdit()) return toast("Only the current editor can make changes.");
   event.preventDefault();
   const input = $("#player-name");
   try {
@@ -154,35 +157,66 @@ $("#add-player-form").addEventListener("submit", async event => {\n  if (!canEdi
     await refresh();
   } catch (error) { $("#player-message").textContent = error.message; }
 });
-$("#player-list").addEventListener("click", async event => {\n  if (!canEdit()) return toast("Only the current editor can make changes.");
+$("#player-list").addEventListener("click", async event => {
+  if (!canEdit()) return toast("Only the current editor can make changes.");
   const button = event.target.closest("[data-remove]");
   if (!button) return;
   if (!confirm("Remove this player?")) return;
   try { await api(`/api/players/${button.dataset.remove}`, { method: "DELETE" }); await refresh(); toast("Player removed."); }
   catch (error) { toast(error.message); }
 });
-$("#create-game").addEventListener("click", async () => {\n  if (!canEdit()) return toast("Only the current editor can make changes.");
+$("#create-game").addEventListener("click", async () => {
+  if (!canEdit()) return toast("Only the current editor can make changes.");
   try {
     await api("/api/games", { method: "POST", body: JSON.stringify({ hunterId: $("#hunter-select").value }) });
     await refresh(); toast("Game created. Ready when you are.");
   } catch (error) { toast(error.message); }
 });
 $("#match-content").addEventListener("click", async event => {
-  if (event.target.id !== "start-game") return;\n  if (!canEdit()) return toast("Only the current editor can make changes.");
+  if (event.target.id !== "start-game") return;
+  if (!canEdit()) return toast("Only the current editor can make changes.");
   try { await api("/api/games/start", { method: "POST", body: "{}" }); await refresh(); toast("60-second hiding countdown started."); }
   catch (error) { toast(error.message); }
 });
-$("#tag-player").addEventListener("click", async () => {\n  if (!canEdit()) return toast("Only the current editor can make changes.");\n  if (!latest?.game?.hunters?.includes(currentSession?.player?.id)) return toast("You must be logged in as a current hunter to record a tag.");
+$("#tag-player").addEventListener("click", async () => {
+  if (!canEdit()) return toast("Only the current editor can make changes.");
+  if (!latest?.game?.hunters?.includes(currentSession?.player?.id)) return toast("You must be logged in as a current hunter to record a tag.");
   try {
     await api("/api/games/tag", { method: "POST", body: JSON.stringify({ playerId: $("#tag-select").value }) });
     await refresh(); toast("Tag recorded. Player is now a hunter.");
   } catch (error) { toast(error.message); }
 });
-$("#next-game").addEventListener("click", async () => {\n  if (!canEdit()) return toast("Only the current editor can make changes.");
+$("#next-game").addEventListener("click", async () => {
+  if (!canEdit()) return toast("Only the current editor can make changes.");
   try { await api("/api/games/next", { method: "POST", body: "{}" }); await refresh(); toast("Next game created with a randomly selected hunter."); }
   catch (error) { toast(error.message); }
 });
 
+$("#login-button").addEventListener("click", async () => {
+  try {
+    const result = await api("/api/login", { method: "POST", body: JSON.stringify({ playerId: $("#login-player").value }) });
+    authToken = result.token;
+    localStorage.setItem("manhuntHubToken", authToken);
+    await refresh();
+    toast("Logged in as " + result.player.name + ".");
+  } catch (error) { $("#login-message").textContent = error.message; }
+});
+$("#claim-control").addEventListener("click", async () => {
+  try { await api("/api/lock/claim", { method: "POST", body: "{}" }); await refresh(); toast("You now have editing control."); }
+  catch (error) { toast(error.message); }
+});
+$("#logout-button").addEventListener("click", async () => {
+  try { await api("/api/lock/release", { method: "POST", body: "{}" }); } catch {}
+  authToken = ""; currentSession = null; localStorage.removeItem("manhuntHubToken");
+  await refresh(); await loadLoginChoices();
+});
 renderNavigation();
+loadLoginChoices();
 refresh();
-setInterval(refresh, 1000);
+setInterval(async () => {
+  if (authToken) {
+    try { await api("/api/session"); }
+    catch { authToken = ""; currentSession = null; localStorage.removeItem("manhuntHubToken"); await loadLoginChoices(); }
+  }
+  await refresh();
+}, 5000);
